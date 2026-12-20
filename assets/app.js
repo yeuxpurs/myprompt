@@ -28,7 +28,10 @@
   // "Organize" keeps reordering, bulk selection and classification editing out of the reading view.
   let organizing = false, tagsExpanded = false, pendingTag = "";
   const featuredCount = 6;
+  const textSizes = { small: 14, medium: 16, large: 18, xlarge: 20 };
+  const reading = loadReadingPreferences();
   const deleteBackupKey = "myprompt.delete-backup";
+  const fieldKeys = ["goal", "context", "constraints", "output", "criteria"];
   let toastTimer,
     generated = "",
     draft = loadDraft(),
@@ -46,7 +49,6 @@
     "engineering",
     "creative",
   ];
-  const fieldKeys = ["goal", "context", "constraints", "output", "criteria"];
   const app = document.getElementById("app");
   const dialog = document.getElementById("prompt-dialog");
   const paths = {
@@ -81,6 +83,8 @@
     sliders:
       '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h7M15 18h5"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="13" cy="18" r="2"/>',
     chevron: '<path d="m6 9 6 6 6-6"/>',
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    list: '<path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5" stroke-width="2"/>',
     globe:
       '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18"/>',
   };
@@ -226,7 +230,7 @@
     return `<div class="prompt-tags">${entries
       .map(([key, tag]) =>
         clickable
-          ? `<button class="prompt-tag" data-filter-tag="${escape(key)}" aria-label="${escape(t("filterTag"))}: ${escape(tag)}">#${escape(tag)}</button>`
+          ? `<button class="prompt-tag" data-filter-tag="${escape(key)}" aria-label="${escape(t("filterTag"))}: ${escape(tag)}">#${highlighted(tag)}</button>`
           : `<span class="prompt-tag">#${escape(tag)}</span>`,
       )
       .join("")}</div>`;
@@ -459,18 +463,55 @@
       undo ? 12000 : 5000,
     );
   }
+  function loadReadingPreferences() {
+    // Read the old library's settings once as defaults. Leave its keys intact.
+    try {
+      const saved = JSON.parse(localStorage.getItem("myprompt.reading") || "null");
+      const size = saved?.size ?? localStorage.getItem("fontSizePreference");
+      const compact = saved?.list ?? (localStorage.getItem("promptDensity") === "compact");
+      return { size: Object.hasOwn(textSizes, size) ? size : "medium", list: compact === true };
+    } catch (_) {
+      return { size: "medium", list: false };
+    }
+  }
+  function applyReadingPreferences() {
+    document.documentElement.setAttribute("data-text-size", reading.size);
+    document.getElementById("prompt-grid")?.classList.toggle("list-view", reading.list);
+    for (const button of document.querySelectorAll("[data-view]"))
+      button.setAttribute("aria-pressed", String((button.dataset.view === "list") === reading.list));
+    try {
+      localStorage.setItem("myprompt.reading", JSON.stringify(reading));
+    } catch (_) {
+      notify(t("storageError"));
+    }
+    syncFilters();
+  }
+  function textSizeControl() {
+    const label = escape(t("textSize"));
+    return `<label class="text-size" title="${label}"><span aria-hidden="true">Aa</span>
+      <select id="text-size" aria-label="${label}">${Object.entries(textSizes)
+        .map(([key, px]) => `<option value="${key}" ${reading.size === key ? "selected" : ""}>${px}</option>`)
+        .join("")}</select></label>`;
+  }
+  function viewControl() {
+    return `<div class="view-control">${["grid", "list"].map((view) => {
+      const label = escape(t(view + "View"));
+      return `<button data-view="${view}" title="${label}" aria-label="${label}" aria-controls="prompt-grid" aria-pressed="${(view === "list") === reading.list}">${icon(view)}</button>`;
+    }).join("")}</div>`;
+  }
   function navLink(id, glyph, key, count) {
     return `<a class="nav-link ${route === id ? "active" : ""}" href="#${id}" ${route === id ? 'aria-current="page"' : ""}>${icon(glyph)}<span>${escape(t(key))}</span>${count !== undefined ? `<span class="count">${count}</span>` : ""}</a>`;
   }
   function render() {
     document.documentElement.lang = language;
+    document.documentElement.setAttribute("data-text-size", reading.size);
     document.title = `${routeLabel()} · myprompt · GPT-6`;
     app.innerHTML = `<a class="skip" href="#main-content">${escape(t("skipContent"))}</a>
       <aside class="sidebar" id="sidebar"><a class="brand" href="#home"><span class="brand-mark">m</span>myprompt</a><div class="brand-sub">${escape(t("tagline"))}</div>
       <nav aria-label="${escape(t("workspace"))}"><p class="nav-label">${escape(t("workspace"))}</p>${navLink("home", "home", "home")}${navLink("library", "library", "library")}${navLink("studio", "studio", "studio")}${navLink("workflows", "workflows", "workflows")}${navLink("guide", "guide", "guide")}
       <p class="nav-label">${escape(t("personal"))}</p>${navLink("favorites", "star", "favorites", state.favorites.length)}${navLink("my", "folder", "myPrompts", state.prompts.length)}</nav>
       <div class="sidebar-bottom"><div class="storage-card"><strong>${icon("lock")}${escape(t("backup"))}</strong>${escape(t("localNote"))}<button class="source-link" data-action="layout-editor">${escape(t("layoutEditor"))} ↗</button><div class="backup-actions"><button data-action="export">${escape(t("export"))} ↗</button><button data-action="import">${escape(t("import"))} ↙</button></div></div><div class="sidebar-foot"><span class="live-dot"></span>GPT-6 · 2026 EDITION</div></div></aside>
-      <div class="shell"><header class="topbar"><button class="menu-button" data-action="menu" aria-label="${escape(t("mobileMenu"))}" aria-expanded="false" aria-controls="sidebar">${icon("menu")}</button><div class="crumb"><span>myprompt</span><span aria-hidden="true">/</span><strong>${escape(routeLabel())}</strong></div><div class="language-bar" role="group" aria-label="${escape(t("languageLabel"))}">${core.languages.map((lang) => `<button lang="${lang.code}" data-language="${lang.code}" aria-pressed="${language === lang.code}">${escape(lang.name)}</button>`).join("")}</div><label class="language-select">${icon("globe")}<select id="language-select" aria-label="${escape(t("languageLabel"))}">${core.languages.map((lang) => `<option lang="${lang.code}" value="${lang.code}" ${language === lang.code ? "selected" : ""}>${escape(lang.name)}</option>`).join("")}</select></label></header>
+      <div class="shell"><header class="topbar"><button class="menu-button" data-action="menu" aria-label="${escape(t("mobileMenu"))}" aria-expanded="false" aria-controls="sidebar">${icon("menu")}</button><div class="crumb"><span>myprompt</span><span aria-hidden="true">/</span><strong>${escape(routeLabel())}</strong></div><div class="language-bar" role="group" aria-label="${escape(t("languageLabel"))}">${core.languages.map((lang) => `<button lang="${lang.code}" data-language="${lang.code}" aria-pressed="${language === lang.code}">${escape(lang.name)}</button>`).join("")}</div><label class="language-select">${icon("globe")}<select id="language-select" aria-label="${escape(t("languageLabel"))}">${core.languages.map((lang) => `<option lang="${lang.code}" value="${lang.code}" ${language === lang.code ? "selected" : ""}>${escape(lang.name)}</option>`).join("")}</select></label>${textSizeControl()}</header>
       <main id="main-content" class="main" tabindex="-1"><div class="notice" id="storage-notice" role="alert" ${store.error ? "" : "hidden"}>${store.error ? escape(t("storageError")) : ""}</div><div id="page"></div><footer class="bottom-note"><span>${icon("lock")}${escape(t("footer"))}</span><a href="https://github.com/yeuxpurs/myprompt" target="_blank" rel="noopener noreferrer">GitHub ↗</a></footer></main></div>`;
     renderPage();
     syncSidebar();
@@ -498,36 +539,44 @@
     if (category && !categoryOptions().includes(category)) category = "";
     const home = route === "home";
     const titles = {
-      library: ["libraryTitle", "libraryDescription"],
-      my: ["myTitle", "myDescription"],
-      favorites: ["favoritesTitle", "favoritesDescription"],
+      library: ["library", "libraryDescription"],
+      my: ["myPrompts", "myDescription"],
+      favorites: ["favorites", "favoritesDescription"],
     };
+    const grid = `<div class="prompt-grid ${arranging() ? "organizing" : ""} ${reading.list ? "list-view" : ""}" id="prompt-grid"></div>`;
     const searchBox = `<div class="search-box">${icon("search")}<input id="search" type="search" aria-label="${escape(t("searchPlaceholder"))}" placeholder="${escape(t("searchPlaceholder"))}" value="${escape(query)}" autocomplete="off"><kbd aria-hidden="true">/</kbd></div>`;
     if (home) {
       // Home is a starting point: a few prompts and shortcuts. Filters and tools live in the library.
       category = "";
       tagFilter = "";
-      page.innerHTML = `${homeHero()}${categoryTiles()}<div class="section-head"><div><h2>${escape(t("featured"))}</h2><p>${escape(t("featuredDescription"))}</p></div><a href="#library">${escape(t("viewAll"))}${icon("arrow")}</a></div><div class="tools-row">${searchBox}</div><div class="prompt-grid" id="prompt-grid"></div>`;
+      page.innerHTML = `<header class="home-head">
+          <h1>${escape(t("explore"))}</h1>
+          <div class="home-actions"><a class="btn" href="#studio">${icon("studio")}${escape(t("studio"))}</a>
+            <button class="btn primary" data-action="new">${icon("plus")}${escape(t("addPrompt"))}</button></div>
+        </header>
+        <div class="tools-row home-search">${searchBox}</div>
+        ${categoryTiles()}
+        <div class="section-head">
+          <h2 id="home-results" role="status"></h2>
+          <a href="#library">${escape(t("viewAll"))}${icon("arrow")}</a>
+          ${viewControl()}
+        </div>${grid}`;
     } else {
       const edit = arranging();
       page.innerHTML = `${header(...titles[route])}<div class="tools-row">${searchBox}<button class="btn ${edit ? "active" : ""}" data-action="organize" aria-pressed="${edit}">${icon(edit ? "check" : "sliders")}<span>${escape(t(edit ? "finishOrganizing" : "organize"))}</span></button><button class="btn primary" data-action="new">${icon("plus")}<span>${escape(t("addPrompt"))}</span></button></div>
-      <div id="management-toolbar"></div>${filterRows()}<div class="result-meta"><span id="result-count" role="status"></span><select class="sort" id="sort" aria-label="${escape(t("sortLabel"))}"><option value="recommended" ${sort === "recommended" ? "selected" : ""}>${escape(t("promptOrder"))}</option><option value="newest" ${sort === "newest" ? "selected" : ""}>${escape(t("sortNewest"))}</option></select></div><div class="prompt-grid ${edit ? "organizing" : ""}" id="prompt-grid"></div>`;
+      <div id="management-toolbar"></div>${filterRows()}<div class="result-meta"><span id="result-count" role="status"></span><select class="sort" id="sort" aria-label="${escape(t("sortLabel"))}"><option value="recommended" ${sort === "recommended" ? "selected" : ""}>${escape(t("promptOrder"))}</option><option value="newest" ${sort === "newest" ? "selected" : ""}>${escape(t("sortNewest"))}</option></select>${viewControl()}</div>${grid}`;
     }
     renderGrid();
     syncFilters();
   }
   function categoryTiles() {
     const all = items();
-    return `<nav class="category-tiles" aria-label="${escape(t("categoryLabel"))}">${categoryOptions()
+    return `<nav class="category-tiles" id="category-tiles" aria-label="${escape(t("categoryLabel"))}">${categoryOptions()
       .map(
         (cat) =>
-          `<a class="category-tile" href="#library?category=${encodeURIComponent(cat)}"><span class="category-icon ${categories.includes(cat) ? cat : ""}">${icon(cat)}</span><span class="category-tile-text"><strong>${escape(categoryName(cat))}</strong><small>${escape(t("resultCount", { count: all.filter((p) => p.category === cat).length }))}</small></span></a>`,
+          `<a class="category-tile" title="${escape(categoryName(cat))}" href="#library?category=${encodeURIComponent(cat)}"><span class="category-icon ${categories.includes(cat) ? cat : ""}">${icon(cat)}</span><strong>${escape(categoryName(cat))}</strong><small>${all.filter((p) => p.category === cat).length}</small></a>`,
       )
       .join("")}</nav>`;
-  }
-  function homeHero() {
-    return `<section class="hero"><div><div class="eyebrow"><span class="live-dot"></span>${escape(t("versionLabel"))}</div><h1>${escape(t("heroTitle"))}</h1><p>${escape(t("heroDescription"))}</p><div class="hero-actions"><a class="btn primary" href="#library">${escape(t("explore"))}${icon("arrow")}</a><button class="btn" data-action="new">${icon("plus")}${escape(t("createPrompt"))}</button></div></div><div class="hero-art" aria-hidden="true"><div class="orbit"></div><span class="art-dot"></span><span class="art-dot small"></span><div class="prompt-paper paper-back"></div><div class="prompt-paper"><div class="paper-top"><span>myprompt / 01</span>${icon("creative")}</div><div class="paper-line short"></div><div class="paper-line"></div><div class="paper-line medium"></div><div class="paper-line"></div><span class="paper-pill">{{ ${escape(t("goal"))} }}</span></div><span class="floating-tile">${icon("creative")}</span></div></section>
-      <section class="stats" aria-label="${escape(t("library"))}"><div class="stat"><strong>${catalog.length.toString().padStart(2, "0")}</strong><span>${escape(t("statTemplates"))}</span></div><div class="stat"><strong>07</strong><span>${escape(t("statLanguages"))}</span></div><div class="stat"><strong>${state.prompts.length.toString().padStart(2, "0")}</strong><span>${escape(t("statYours"))}</span></div></section>`;
   }
   function filteredItems() {
     let list = routeItems();
@@ -574,6 +623,13 @@
       route === "home" && !query.trim()
         ? matches.slice(0, featuredCount)
         : matches;
+    if (route === "home") {
+      const searching = !!query.trim();
+      document.getElementById("category-tiles").hidden = searching;
+      document.getElementById("home-results").textContent = searching
+        ? `${t("searchResults")} · ${t("resultCount", { count: list.length })}`
+        : t("featured");
+    }
     const counter = document.getElementById("result-count");
     if (counter)
       counter.textContent = t("resultCount", {
@@ -671,12 +727,54 @@
       notify(t("storageError"));
     }
   }
+  // Decorate displayed text only. Escape the match as well as its surroundings.
+  function highlighted(value, excerpt = false) {
+    const needle = query.trim().toLocaleLowerCase(language);
+    const index = needle ? value.toLocaleLowerCase(language).indexOf(needle) : -1;
+    if (index < 0) return escape(value);
+    const start = excerpt ? Math.max(0, index - 12) : 0;
+    const end = index + needle.length;
+    const limit = excerpt ? end + 90 : value.length;
+    return (start ? "…" : "") + escape(value.slice(start, index)) +
+      `<mark>${escape(value.slice(index, end))}</mark>` +
+      escape(value.slice(end, limit)) + (limit < value.length ? "…" : "");
+  }
+  function cardDescription(p) {
+    const needle = query.trim().toLocaleLowerCase(language);
+    if (needle && !p.title.toLocaleLowerCase(language).includes(needle)) {
+      if (p.description?.toLocaleLowerCase(language).includes(needle))
+        return highlighted(p.description, true);
+      if (p.body.toLocaleLowerCase(language).includes(needle))
+        return highlighted(p.body, true);
+    }
+    return highlighted(p.description || p.body.slice(0, 120));
+  }
   function card(p) {
     const favorite = state.favorites.includes(p.id),
       edit = arranging(),
       selecting = edit && managing;
     const kind = t(p.builtIn ? "curated" : catalog.some((item) => item.id === p.id) ? "customizedTemplate" : "custom");
-    return `<article class="prompt-card ${selectedIds.has(p.id) ? "is-selected" : ""}" ${orderAttrs("prompt", p.id)}>${selecting ? `<label class="selection-label"><input type="checkbox" data-select-prompt="${escape(p.id)}" ${selectedIds.has(p.id) ? "checked" : ""}>${escape(t("selectPrompt", {title: p.title}))}</label>` : ""}<div class="card-top"><span class="category-icon ${categories.includes(p.category) ? p.category : ""}">${icon(p.category)}</span><span class="card-kicker"><span>${escape(categoryName(p.category))}</span><small>${escape(kind)}</small></span><div class="card-controls">${dragHandle(p.title)}<button class="icon-button quick-edit" data-edit-prompt="${escape(p.id)}" aria-label="${escape(t("edit"))}: ${escape(p.title)}" title="${escape(t("edit"))}">${icon("pencil")}</button>${edit ? `<button class="icon-button danger" data-delete-prompt="${escape(p.id)}" aria-label="${escape(t("delete"))}: ${escape(p.title)}" title="${escape(t("delete"))}">${icon("trash")}</button>` : ""}<button class="favorite-button" data-favorite="${escape(p.id)}" aria-label="${escape(t(favorite ? "unfavorite" : "favorite"))}: ${escape(p.title)}" aria-pressed="${favorite}">${icon("star")}</button></div></div><h3><button class="card-title" data-open="${escape(p.id)}">${escape(p.title)}</button></h3><p class="card-description">${escape(p.description || p.body.slice(0, 120))}</p>${p.section ? `<button class="section-badge" data-filter-tag="${escape(p.section)}">${escape(p.section)}</button>` : ""}${tagChips(p.tags, true, p)}<div class="card-bottom"><button data-open="${escape(p.id)}">${escape(t("usePrompt"))}${icon("arrow")}</button></div></article>`;
+    const fieldCount = core.extractVariables(p.body).length;
+    return `<article class="prompt-card ${selectedIds.has(p.id) ? "is-selected" : ""}" ${orderAttrs("prompt", p.id)}>
+      ${selecting ? `<label class="selection-label"><input type="checkbox" data-select-prompt="${escape(p.id)}" ${selectedIds.has(p.id) ? "checked" : ""}>${escape(t("selectPrompt", {title: p.title}))}</label>` : ""}
+      <div class="card-top">
+        <span class="category-icon ${categories.includes(p.category) ? p.category : ""}">${icon(p.category)}</span>
+        <span class="card-kicker"><span>${highlighted(categoryName(p.category))}</span><small>${escape(kind)}</small></span>
+        <div class="card-controls">
+          ${dragHandle(p.title)}
+          <button class="icon-button quick-edit" data-edit-prompt="${escape(p.id)}" aria-label="${escape(t("edit"))}: ${escape(p.title)}" title="${escape(t("edit"))}">${icon("pencil")}</button>
+          ${edit ? `<button class="icon-button danger" data-delete-prompt="${escape(p.id)}" aria-label="${escape(t("delete"))}: ${escape(p.title)}" title="${escape(t("delete"))}">${icon("trash")}</button>` : ""}
+          <button class="favorite-button" data-favorite="${escape(p.id)}" aria-label="${escape(t(favorite ? "unfavorite" : "favorite"))}: ${escape(p.title)}" aria-pressed="${favorite}">${icon("star")}</button>
+        </div>
+      </div>
+      <h3><button class="card-title" data-open="${escape(p.id)}">${highlighted(p.title)}</button></h3>
+      <p class="card-description">${cardDescription(p)}</p>
+      ${p.section ? `<button class="section-badge" data-filter-tag="${escape(p.section)}">${highlighted(p.section)}</button>` : ""}
+      ${tagChips(p.tags, true, p)}
+      <div class="card-bottom">
+        ${fieldCount ? `<span class="field-count">${escape(t("fieldCount", { count: fieldCount }))}</span>` : ""}
+        <button data-open="${escape(p.id)}">${escape(t("usePrompt"))}${icon("arrow")}</button>
+      </div></article>`;
   }
   function workflowsPage() {
     return (
@@ -717,19 +815,25 @@
     if (!selected) return;
     variables = Object.create(null);
     const names = ordered(
-      [...(selected.variables || []), ...core.extractVariables(selected.body)],
-      selected.variableOrder || [],
+      core.extractVariables(selected.body),
+      [...(selected.variableOrder || []), ...(selected.variables || [])],
     );
     openDialog(
       dialogHeader(selected.title, selected.description) +
-        `<div class="dialog-content"><div class="detail-metadata"><span class="tag">${escape(categoryName(selected.category))}</span>${tagChips(selected.tags)}</div><div class="detail-grid ${names.length ? "" : "single"}">${names.length ? `<section><p class="field-label">${escape(t("variables"))}</p><p class="hint" style="margin:8px 0 20px">${escape(t("detailHint"))}</p>${names.map((name, index) => `<div class="field"><label for="var-${index}">${escape(name)}</label><textarea id="var-${index}" data-variable="${escape(name)}" placeholder="${escape(t("variablePlaceholder", { name }))}" maxlength="100000" rows="2"></textarea></div>`).join("")}</section>` : ""}<section><p class="field-label">${escape(t("preview"))}</p><pre class="preview-text" id="detail-preview"></pre><p id="unresolved" class="unresolved"></p><div class="detail-actions"><button class="btn primary" data-action="copy-detail">${icon("copy")}${escape(t("copy"))}</button><a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">${escape(t("openChatGPT"))} ↗</a></div><p class="privacy-hint">${escape(t("handoffHint"))}</p></section></div><div id="delete-confirm"></div></div><footer class="dialog-actions"><button class="btn quiet push-left" data-action="edit">${icon("pencil")}${escape(t("edit"))}</button><button class="btn quiet danger" data-action="delete">${escape(t("delete"))}</button><button class="btn" data-action="duplicate">${icon("plus")}${escape(t("duplicate"))}</button><button class="btn" data-action="close">${escape(t("close"))}</button></footer>`,
+        `<div class="dialog-content"><div class="detail-metadata"><span class="tag">${escape(categoryName(selected.category))}</span>${tagChips(selected.tags)}</div><div class="detail-grid ${names.length ? "" : "single"}">${names.length ? `<section><p class="field-label">${escape(t("variables"))}</p><p class="hint" style="margin:8px 0 20px">${escape(t("detailHint"))}</p>${names.map((name, index) => `<div class="field"><label for="var-${index}">${escape(name)}</label><textarea id="var-${index}" data-variable="${escape(name)}" placeholder="${escape(t("variablePlaceholder", { name }))}" maxlength="100000" rows="2"></textarea></div>`).join("")}</section>` : ""}<section><p class="field-label">${escape(t("preview"))}</p><pre class="preview-text" id="detail-preview"></pre><p id="unresolved" class="unresolved" role="status"></p><div class="detail-actions"><button class="btn primary" data-action="copy-detail">${icon("copy")}${escape(t("copy"))}</button><a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">${escape(t("openChatGPT"))} ↗</a><span id="copy-feedback" role="status"></span></div><p class="privacy-hint">${escape(t("handoffHint"))}</p></section></div><div id="delete-confirm"></div></div><footer class="dialog-actions"><button class="btn quiet push-left" data-action="edit">${icon("pencil")}${escape(t("edit"))}</button><button class="btn quiet danger" data-action="delete">${escape(t("delete"))}</button><button class="btn" data-action="duplicate">${icon("plus")}${escape(t("duplicate"))}</button><button class="btn" data-action="close">${escape(t("close"))}</button></footer>`,
     );
     updateDetail();
   }
   function updateDetail() {
-    const text = core.fillVariables(selected.body, variables);
-    document.getElementById("detail-preview").textContent = text;
-    const count = core.extractVariables(text).length;
+    document.getElementById("copy-feedback").textContent = "";
+    const missing = new Set();
+    const html = core.variableParts(selected.body, variables).map(({ text, unresolved }) => {
+      if (!unresolved) return escape(text);
+      missing.add(unresolved);
+      return `<mark>${escape(text)}</mark>`;
+    });
+    document.getElementById("detail-preview").innerHTML = html.join("");
+    const count = missing.size;
     document.getElementById("unresolved").textContent = count
       ? t("unresolvedHint", { count })
       : "";
@@ -772,10 +876,52 @@
         .join(
           "",
         )}</datalist><span class="hint" id="tags-hint">${escape(t("tagsHint"))}</span><span class="hint" id="tag-edit-status" role="status"></span></div>
-      <div class="field"><label for="edit-body">${escape(t("bodyLabel"))}</label><textarea class="code" id="edit-body" name="body" placeholder="${escape(t("bodyPlaceholder"))}" maxlength="100000" required>${escape(p.body)}</textarea><span class="hint">${escape(t("variablesHint"))}</span></div><div id="save-warning" class="save-warning" role="status" hidden></div><p class="error-text" id="editor-error" role="alert"></p></div>
+      <div class="field"><label for="edit-body">${escape(t("bodyLabel"))}</label><textarea class="code" id="edit-body" name="body" placeholder="${escape(t("bodyPlaceholder"))}" maxlength="100000" required>${escape(p.body)}</textarea>
+        <div id="variable-suggestions" class="variable-suggestions" role="group" aria-label="${escape(t("insertVariable"))}" hidden></div>
+        <span class="hint">${escape(t("variablesHint"))}</span></div><div id="save-warning" class="save-warning" role="status" hidden></div><p class="error-text" id="editor-error" role="alert"></p></div>
       <footer class="dialog-actions"><button class="btn" type="button" data-action="close">${escape(t("cancel"))}</button><button class="btn primary" type="submit">${icon("check")}${escape(t("save"))}</button></footer></form>`,
     );
     renderTagEditor();
+  }
+  // Suggest names only after an explicit "{{". Never mine other personal prompts for values.
+  function variableChoices(input) {
+    const caret = input.selectionStart;
+    if (caret !== input.selectionEnd) return null;
+    const before = input.value.slice(0, caret);
+    const match = /\{\{([^{}\r\n]*)$/.exec(before);
+    if (!match || before[match.index - 1] === "{") return null;
+    const after = input.value.slice(caret);
+    // Don't overwrite an existing name if the caret is in its middle.
+    if (/^[^{}\r\n]+\}\}/.test(after)) return null;
+    const end = caret + (after.startsWith("}}") ? 2 : after.startsWith("}") ? 1 : 0);
+    const prefix = match[1].trimStart().toLocaleLowerCase(language);
+    const names = new Set(core.extractVariables(input.value.slice(0, match.index) + "\n" + input.value.slice(end)));
+    const excluded = new Set([...state.hiddenBuiltIns, ...state.prompts.map((p) => p.id)]);
+    for (const item of catalog) {
+      if (excluded.has(item.id)) continue;
+      for (const name of core.extractVariables(item.translations[language].body)) names.add(name);
+    }
+    const choices = [...names].filter((name) =>
+      name.toLocaleLowerCase(language).startsWith(prefix) &&
+      input.value.length - (end - match.index) + name.length + 4 <= core.limits.body
+    ).slice(0, 6);
+    return choices.length ? { start: match.index, end, choices } : null;
+  }
+  function showVariableChoices(input) {
+    const group = document.getElementById("variable-suggestions");
+    const result = variableChoices(input);
+    group.hidden = !result;
+    group.innerHTML = result ? result.choices.map((name) =>
+      `<button type="button" data-insert-variable="${escape(name)}">{{${escape(name)}}}</button>`
+    ).join("") : "";
+  }
+  function insertVariable(name) {
+    const input = document.getElementById("edit-body");
+    const result = variableChoices(input);
+    if (result?.choices.includes(name))
+      input.setRangeText(`{{${name}}}`, result.start, result.end, "end");
+    document.getElementById("variable-suggestions").hidden = true;
+    input.focus();
   }
   function renderTagEditor() {
     document.getElementById("editable-tags").innerHTML = editorTags.length
@@ -915,7 +1061,9 @@
       document.getElementById("editor-error").textContent = t("invalidPrompt");
     }
   }
-  async function copy(text) {
+  async function copy(text, feedback = null) {
+    // Global toasts sit behind a modal. Report the result beside its copy button.
+    let message;
     try {
       if (navigator.clipboard && window.isSecureContext)
         await navigator.clipboard.writeText(text);
@@ -929,46 +1077,74 @@
         input.remove();
         if (!ok) throw new Error("copy");
       }
-      notify(t("copied"));
+      message = t("copied");
     } catch (_) {
-      notify(t("copyFailed"));
+      message = t("copyFailed");
     }
+    if (feedback) feedback.textContent = message;
+    else notify(message);
   }
   function loadDraft() {
     try {
       const value = JSON.parse(localStorage.getItem("myprompt.studio") || "{}");
-      return Object.fromEntries(
-        ["goal", "context", "constraints", "output", "criteria"].map((key) => [
-          key,
-          typeof value?.[key] === "string" ? value[key].slice(0, 100000) : "",
-        ]),
-      );
+      const restored = { includeRules: value?.includeRules !== false };
+      for (const key of fieldKeys)
+        restored[key] = typeof value?.[key] === "string" ? value[key].slice(0, 100000) : "";
+      return restored;
     } catch (_) {
       return {};
     }
   }
+  function studioRules(locale) {
+    return typeof locale.generationRules === "string" ? locale.generationRules.trim() : "";
+  }
   function studioPage() {
+    const ruleToggle = studioRules(locales[language])
+      ? `<label class="studio-rule-toggle" id="studio-rule-toggle"><input type="checkbox" id="studio-include-rules" data-studio="includeRules" aria-controls="studio-preview" ${draft.includeRules !== false ? "checked" : ""}>${escape(t("includeRules"))}</label>`
+      : "";
     return (
       header("studioTitle", "studioDescription") +
-      `<div class="guide-banner refine-note">${icon("studio")}<div><h2>${escape(t("refineTitle"))}</h2><p>${escape(t("refineDescription"))}</p></div></div><div class="studio-layout"><form class="panel studio-form" id="studio-form"><h2 class="panel-title">${icon("studio")}${escape(t("createPrompt"))}</h2>${fieldKeys.map((key, index) => `<div class="field"><label for="studio-${key}"><span class="step">0${index + 1}</span>${escape(t(key))}</label><textarea id="studio-${key}" name="${key}" data-studio="${key}" placeholder="${escape(t(key + "Placeholder"))}" rows="2" maxlength="16000" ${key === "goal" ? "required" : ""}>${escape(draft[key] || "")}</textarea></div>`).join("")}<div class="panel-footer"><button class="btn primary" type="submit">${icon("creative")}${escape(t("compose"))}</button><button class="btn" type="button" data-action="clear-studio">${escape(t("clear"))}</button></div><p class="draft-note" id="draft-status"></p></form><section class="panel studio-output"><h2 class="panel-title">${icon("writing")}${escape(t("preview"))}</h2><div id="studio-preview"></div><p class="field-label">${escape(t("completionCheck"))}</p><div id="checklist" class="checklist"></div><div class="panel-footer"><button class="btn primary" data-action="copy-studio" ${generated ? "" : "disabled"}>${icon("copy")}${escape(t("copy"))}</button><button class="btn" data-action="save-studio" ${generated ? "" : "disabled"}>${icon("plus")}${escape(t("saveToLibrary"))}</button></div><p class="privacy-hint">${escape(t("studioDescription"))}</p></section></div>`
+      `<details class="refine-note"><summary>${escape(t("refineTitle"))}</summary><p class="hint">${escape(t("refineDescription"))}</p></details>
+      <div class="studio-layout">
+        <form class="panel studio-form" id="studio-form">
+          <h2 class="panel-title">${icon("studio")}${escape(t("createPrompt"))}</h2>
+          ${fieldKeys.map((key, index) => `<div class="field"><label for="studio-${key}"><span class="step">0${index + 1}</span>${escape(t(key))}</label><textarea id="studio-${key}" name="${key}" data-studio="${key}" placeholder="${escape(t(key + "Placeholder"))}" rows="2" maxlength="16000" ${key === "goal" ? "required" : ""}>${escape(draft[key] || "")}</textarea></div>`).join("")}
+          <div class="panel-footer"><button class="btn primary" type="submit" aria-controls="studio-result">${icon("creative")}${escape(t("compose"))}</button><button class="btn" type="button" data-action="clear-studio">${escape(t("clear"))}</button></div>
+          <p class="draft-note" id="draft-status" role="status"></p>
+        </form>
+        <section class="panel studio-output" id="studio-result" aria-labelledby="studio-preview-title" tabindex="-1">
+          <h2 class="panel-title" id="studio-preview-title">${icon("writing")}${escape(t("preview"))}</h2>
+          ${ruleToggle}
+          <div id="studio-preview"></div>
+          <p class="field-label">${escape(t("completionCheck"))}</p><div id="checklist" class="checklist"></div>
+          <div class="panel-footer"><button class="btn primary" data-action="copy-studio" disabled>${icon("copy")}${escape(t("copy"))}</button><button class="btn" data-action="save-studio" disabled>${icon("plus")}${escape(t("saveToLibrary"))}</button></div>
+        </section>
+      </div>`
     );
-  }
-  function compose() {
-    generated =
-      fieldKeys
-        .filter((key) => (draft[key] || "").trim())
-        .map((key) => `${t(key)}\n${draft[key].trim()}`)
-        .join("\n\n") +
-      "\n\n" +
-      t("generationRules");
-    updateStudio();
   }
   function updateStudio() {
     const preview = document.getElementById("studio-preview");
     if (!preview) return;
+    const body = draft.goal?.trim()
+      ? fieldKeys
+          .filter((key) => draft[key]?.trim())
+          .map((key) => `${t(key)}\n${draft[key].trim()}`)
+          .join("\n\n")
+      : "";
+    // A pasted prompt may already contain the built-in rules in another language.
+    // Preserve the user's text and only toggle the suffix added by the studio.
+    const embedded = body && Object.values(locales).some((locale) => {
+      const rules = studioRules(locale);
+      return rules && body.includes(rules);
+    });
+    const toggle = document.getElementById("studio-rule-toggle");
+    if (toggle) toggle.hidden = Boolean(embedded);
+    const rules = body && !embedded && draft.includeRules !== false
+      ? studioRules(locales[language]) : "";
+    generated = rules ? `${body}\n\n${rules}` : body;
     preview.innerHTML = generated
-      ? `<pre class="preview-text">${escape(generated)}</pre>`
-      : `<div class="output-empty">${icon("creative")}<p>${escape(t("studioEmpty"))}</p></div>`;
+      ? `<pre class="preview-text">${escape(body)}${rules ? `\n\n<span class="studio-rules">${escape(rules)}</span>` : ""}</pre>`
+      : `<div class="output-empty">${icon("creative")}<p>${escape(t("starterHint"))}</p></div>`;
     document.getElementById("checklist").innerHTML = fieldKeys
       .map(
         (key) =>
@@ -1353,6 +1529,7 @@
     renderManagement();
   }
   document.addEventListener("click", (event) => {
+    if (event.target.id === "edit-body") showVariableChoices(event.target);
     const target = event.target.closest("button,a");
     if (!target) {
       cardClick(event);
@@ -1361,6 +1538,11 @@
     if (target.classList.contains("skip")) {
       event.preventDefault();
       document.getElementById("main-content").focus();
+      return;
+    }
+    if (target.dataset.view) {
+      reading.list = target.dataset.view === "list";
+      applyReadingPreferences();
       return;
     }
     if (target.dataset.language) {
@@ -1404,6 +1586,10 @@
     }
     if (target.hasAttribute("data-remove-tag")) {
       removeEditorTag(Number(target.dataset.removeTag));
+      return;
+    }
+    if (target.dataset.insertVariable) {
+      insertVariable(target.dataset.insertVariable);
       return;
     }
     if (target.dataset.editPrompt) {
@@ -1514,7 +1700,7 @@
         renderPage();
         break;
       case "copy-detail":
-        copy(core.fillVariables(selected.body, variables));
+        copy(core.fillVariables(selected.body, variables), document.getElementById("copy-feedback"));
         break;
       case "edit":
         openEditor(selected);
@@ -1582,12 +1768,13 @@
         undoDeletion();
         break;
       case "copy-studio":
-        copy(generated);
+        if (generated) copy(generated);
         break;
       case "save-studio":
+        if (!generated) break;
         openEditor(
           {
-            title: (draft.goal || t("generatedTitle")).slice(0, 160),
+            title: draft.goal.trim().slice(0, 160),
             description: "",
             body: generated,
             category: category || categoryOptions()[0] || "",
@@ -1608,6 +1795,7 @@
   });
   document.addEventListener("input", (event) => {
     const el = event.target;
+    if (el.id === "edit-body" && !event.isComposing) showVariableChoices(el);
     if (el.id === "search") {
       query = el.value;
       renderGrid();
@@ -1617,14 +1805,15 @@
       updateDetail();
     }
     if (el.dataset.studio) {
-      draft[el.dataset.studio] = el.value;
-      generated = "";
+      draft[el.dataset.studio] = el.type === "checkbox" ? el.checked : el.value;
+      const status = document.getElementById("draft-status");
+      let message = t("draftSaved");
       try {
         localStorage.setItem("myprompt.studio", JSON.stringify(draft));
-        document.getElementById("draft-status").textContent = t("draftSaved");
       } catch (_) {
-        document.getElementById("draft-status").textContent = t("storageError");
+        message = t("storageError");
       }
+      if (status.textContent !== message) status.textContent = message;
       updateStudio();
     }
   });
@@ -1648,6 +1837,10 @@
     }
     if (event.target.id === "source-format")
       changeSourceFormat(event.target.value);
+    if (event.target.id === "text-size" && Object.hasOwn(textSizes, event.target.value)) {
+      reading.size = event.target.value;
+      applyReadingPreferences();
+    }
     if (event.target.id === "language-select") {
       switchLanguage(event.target.value);
       document.getElementById("language-select")?.focus({ preventScroll: true });
@@ -1669,10 +1862,34 @@
     }
     if (event.target.id === "studio-form") {
       event.preventDefault();
-      compose();
+      if (!generated) {
+        document.getElementById("studio-goal").focus();
+        return;
+      }
+      const output = document.getElementById("studio-result");
+      output.focus({ preventScroll: true });
+      output.scrollIntoView({ block: "start" });
     }
   });
+  document.addEventListener("compositionend", (event) => {
+    if (event.target.id === "edit-body") showVariableChoices(event.target);
+  });
+  document.addEventListener("keyup", (event) => {
+    if (event.target.id === "edit-body" && !event.isComposing &&
+        ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
+      showVariableChoices(event.target);
+  });
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.isComposing &&
+        (event.target.id === "edit-body" || event.target.dataset.insertVariable)) {
+      const group = document.getElementById("variable-suggestions");
+      if (!group.hidden) {
+        event.preventDefault();
+        group.hidden = true;
+        document.getElementById("edit-body").focus();
+        return;
+      }
+    }
     if (
       event.target.hasAttribute("data-drag-handle") &&
       event.altKey &&

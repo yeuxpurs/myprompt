@@ -222,7 +222,6 @@
     return result;
   }
 
-  // Each substitution uses a callback: user values such as "$&" stay literal.
   function variablePattern() { return /\{\{\s*([^{}\r\n]+?)\s*\}\}/g; }
   function extractVariables(text) {
     if (typeof text !== 'string') return [];
@@ -235,19 +234,26 @@
     });
     return result;
   }
-  function fillVariables(text, values) {
-    if (typeof text !== 'string') return '';
-    if (!values || typeof values !== 'object') return text;
-    return text.replace(variablePattern(), function (token, name) {
-      name = name.trim();
-      if (!name || !own(values, name)) return token;
+  // Resolve original tokens once. Braces inside a supplied value are literal.
+  function variableParts(text, values) {
+    if (typeof text !== 'string') return [];
+    if (!values || typeof values !== 'object') return [{ text: text }];
+    var parts = [], offset = 0;
+    for (var match of text.matchAll(variablePattern())) {
+      var token = match[0], name = match[1].trim();
+      if (!name) continue;
+      if (match.index > offset) parts.push({ text: text.slice(offset, match.index) });
       var descriptor = Object.getOwnPropertyDescriptor(values, name);
-      if (!descriptor || !own(descriptor, 'value')) return token;
-      var value = descriptor.value;
-      if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return token;
-      if (typeof value === 'number' && !Number.isFinite(value)) return token;
-      return String(value).trim() ? String(value) : token;
-    });
+      var value = descriptor && own(descriptor, 'value') ? descriptor.value : undefined;
+      var filled = typeof value === 'string' ? !!value.trim() : typeof value === 'boolean' || Number.isFinite(value);
+      parts.push(filled ? { text: String(value) } : { text: token, unresolved: name });
+      offset = match.index + token.length;
+    }
+    if (offset < text.length) parts.push({ text: text.slice(offset) });
+    return parts;
+  }
+  function fillVariables(text, values) {
+    return variableParts(text, values).map(function (part) { return part.text; }).join('');
   }
   function hash(text) {
     var h = 2166136261;
@@ -585,7 +591,7 @@
 
   return Object.freeze({
     languages: languages, limits: LIMITS, storageKey: KEY,
-    extractVariables: extractVariables, fillVariables: fillVariables,
+    extractVariables: extractVariables, variableParts: variableParts, fillVariables: fillVariables,
     tagIdentity: tagIdentity, normalizeTags: normalizeTags, renameTag: renameTag,
     validatePrompt: validatePrompt, parseImport: parseImport, parseDocument: parseDocument,
     normalizeLayout: normalizeLayout, reorder: reorder,
