@@ -1,7 +1,7 @@
 /* Cache only this application's public files, within this registration's scope. */
 const SCOPE_URL = new URL(self.registration.scope);
 const CACHE_PREFIX = `myprompt:${SCOPE_URL.pathname}:`;
-const CACHE_NAME = `${CACHE_PREFIX}2026-11-16-v3-reading-layout`;
+const CACHE_NAME = `${CACHE_PREFIX}2026-12-21-v4-reading-studio`;
 const PRECACHE = [
   './', './index.html', './offline.html', './manifest.webmanifest',
   './assets/core.js', './assets/formats.js', './assets/i18n.js', './assets/prompts.js', './assets/app.js',

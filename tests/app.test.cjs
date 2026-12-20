@@ -32,8 +32,11 @@ function application(saved = storage(state())) {
   function node(id) {
     if (!nodes.has(id)) nodes.set(id, {
       id, innerHTML: '', textContent: '', value: '', hidden: true, open: false,
+      attributes: new Map(),
+      setAttribute(key, value) { this.attributes.set(key, String(value)); },
+      getAttribute(key) { return this.attributes.get(key) ?? null; },
       classList: { add() {}, remove() {}, toggle() {} },
-      focus() {}, addEventListener() {},
+      focus() {}, addEventListener() {}, remove() {},
       showModal() { this.open = true; }, close() { this.open = false; },
       querySelector: selector => node(selector), querySelectorAll: () => []
     });
@@ -43,7 +46,7 @@ function application(saved = storage(state())) {
     localStorage: saved, URL, URLSearchParams, TextEncoder,
     location: { hash: '#my', protocol: 'file:', hostname: 'localhost' },
     navigator: {},
-    document: { getElementById: node, addEventListener: (name, handler) => documentEvents.set(name, handler), querySelector: node, querySelectorAll: () => [], documentElement: {}, body: node('body') },
+    document: { getElementById: node, addEventListener: (name, handler) => documentEvents.set(name, handler), querySelector: node, querySelectorAll: () => [], documentElement: node('html'), body: node('body') },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     addEventListener: (name, handler) => windowEvents.set(name, handler),
     setTimeout: () => 1, clearTimeout() {}, scrollTo() {},
@@ -59,13 +62,14 @@ function application(saved = storage(state())) {
   const offset = source.lastIndexOf(entry);
   if (offset === -1) throw new Error('Cannot locate application startup for integration harness.');
   const instrumented = source.slice(0, offset) + `
+  const renderShell = render;
   render = function () {};
   window.applicationTest = {
     items, itemById, openEditor, saveEditor, requestDelete, deletePending,
     undoDeletion, openDuplicates, t, catalogItems, promptTagEntries,
     categoryOptions, subtagOptions, openClassification, saveClassification,
     mergeCatalogMetadata,
-    card, filterRows, filteredItems, renderPage, syncFilters,
+    card, filterRows, filteredItems, renderShell, renderPage, syncFilters,
     setOrganizing: function (value) { organizing = value; },
     setRoute: function (value) { route = value; },
     setSort: function (value) { sort = value; },
@@ -77,6 +81,7 @@ function application(saved = storage(state())) {
   vm.runInContext(instrumented, context, { filename: 'app.js' });
   return {
     app: context.applicationTest, node, saved,
+    sandbox, dispatch: (name, target) => documentEvents.get(name)({ target, preventDefault() {} }),
     current: () => JSON.parse(context.applicationTest.state()),
     items: () => clone(context.applicationTest.items()),
     click(target) { documentEvents.get('click')({ target: { closest: () => target } }); },
@@ -472,4 +477,285 @@ test('folded tags are inert until expanded and are updated when the viewport cha
   ui.app.setTagsExpanded(true);
   ui.app.syncFilters();
   assert.deepEqual(box.children.map(c => c.inert), [false, false, false]);
+});
+
+function studio(saved) {
+  const ui = application(saved);
+  ui.app.setRoute('studio');
+  ui.buttons = [{}, {}];
+  ui.sandbox.document.querySelectorAll = selector => selector.includes('copy-studio') ? ui.buttons : [];
+  ui.sandbox.isSecureContext = true;
+  ui.sandbox.navigator.clipboard = { writeText(text) { ui.copied = text; } };
+  ui.enter = (key, value) => ui.dispatch('input', { dataset: { studio: key }, value });
+  ui.rules = checked => ui.dispatch('input', { dataset: { studio: 'includeRules' }, type: 'checkbox', checked });
+  ui.action = action => ui.click({ dataset: { action }, classList: { contains: () => false }, hasAttribute: () => false });
+  ui.app.renderPage();
+  return ui;
+}
+
+test('studio requires a nonblank goal, updates as you type and clears stale results', () => {
+  const ui = studio();
+  ui.enter('context', 'Source material');
+  ui.enter('goal', ' \n ');
+  assert.ok(ui.buttons.every(button => button.disabled));
+  assert.match(ui.node('studio-preview').innerHTML, /output-empty/);
+  ui.enter('goal', '  Write a <brief>  ');
+  ui.enter('criteria', ' ');
+  assert.ok(ui.buttons.every(button => !button.disabled));
+  assert.match(ui.node('studio-preview').innerHTML, /Write a &lt;brief&gt;/);
+  assert.match(ui.node('studio-preview').innerHTML, /class="studio-rules"/);
+  ui.action('copy-studio');
+  assert.equal(ui.copied, 'Goal\nWrite a <brief>\n\nContext & inputs\nSource material\n\n' + ui.app.t('generationRules'));
+  ui.enter('goal', '');
+  assert.ok(ui.buttons.every(button => button.disabled));
+  assert.doesNotMatch(ui.node('studio-preview').innerHTML, /brief|studio-rules/);
+});
+
+test('studio restores draft and rule choice and uses the same text for preview, copy and save', () => {
+  const ui = studio();
+  ui.enter('goal', 'Review {{문서}}');
+  ui.rules(false);
+  const reload = studio(ui.saved);
+  assert.doesNotMatch(reload.node('page').innerHTML, /data-studio="includeRules"[^>]*checked/);
+  const text = 'Goal\nReview {{문서}}';
+  assert.equal(reload.node('studio-preview').innerHTML, '<pre class="preview-text">' + text + '</pre>');
+  reload.action('copy-studio');
+  assert.equal(reload.copied, text);
+  reload.action('save-studio');
+  assert.ok(reload.node('prompt-dialog').innerHTML.includes('required>' + text + '</textarea>'));
+  reload.rules(true);
+  reload.app.setLanguage('ko');
+  reload.app.renderPage();
+  reload.action('copy-studio');
+  assert.equal(reload.copied, '목표\nReview {{문서}}\n\n' + reload.app.t('generationRules'));
+  reload.action('clear-studio');
+  assert.equal(ui.saved.getItem('myprompt.studio'), null);
+  assert.ok(reload.buttons.every(button => button.disabled));
+});
+
+test('studio leaves pasted rules intact and omits unavailable rules and controls', () => {
+  const ui = studio();
+  const pasted = 'Review this.\n\n' + ui.app.t('generationRules');
+  ui.enter('goal', pasted);
+  ui.action('copy-studio');
+  assert.equal(ui.copied, 'Goal\n' + pasted);
+  assert.ok(ui.node('studio-rule-toggle').hidden);
+  ui.app.setLanguage('ko');
+  ui.app.renderPage();
+  ui.action('copy-studio');
+  assert.equal(ui.copied, '목표\n' + pasted);
+  ui.enter('goal', 'Review this.');
+  assert.equal(ui.node('studio-rule-toggle').hidden, false);
+  for (const rules of [undefined, '  ']) {
+    ui.sandbox.MYPROMPT_I18N.ko.generationRules = rules;
+    ui.app.renderPage();
+    assert.doesNotMatch(ui.node('page').innerHTML, /studio-include-rules/);
+    ui.action('copy-studio');
+    assert.equal(ui.copied, '목표\nReview this.');
+  }
+});
+
+test('studio submit moves focus to the result only after a valid goal', () => {
+  const ui = studio(), focused = [];
+  ui.node('studio-goal').focus = () => focused.push('goal');
+  ui.node('studio-result').focus = () => focused.push('result');
+  ui.node('studio-result').scrollIntoView = () => focused.push('scroll');
+  ui.enter('goal', '   ');
+  ui.dispatch('submit', ui.node('studio-form'));
+  ui.enter('goal', 'Review this.');
+  ui.dispatch('submit', ui.node('studio-form'));
+  assert.deepEqual(focused, ['goal', 'result', 'scroll']);
+});
+
+test('home puts search before shortcuts and highlights Korean body matches across the full library', () => {
+  const ui = application(storage(state({ language: 'ko' })));
+  ui.app.setRoute('home');
+  ui.app.renderPage();
+  const page = ui.node('page').innerHTML, grid = ui.node('prompt-grid');
+  const heading = ui.node('home-results'), tiles = ui.node('category-tiles');
+  assert.ok(page.includes('<h1>' + ui.app.t('explore') + '</h1>'));
+  assert.match(page, /id="search"[\s\S]*id="category-tiles"[\s\S]*id="home-results" role="status"/);
+  assert.equal(heading.textContent, ui.app.t('featured'));
+  assert.equal(tiles.hidden, false);
+  assert.doesNotMatch(grid.innerHTML, /data-open="engineering-change-review"/);
+  ui.dispatch('input', { id: 'search', value: ' 단위 ', dataset: {} });
+  assert.equal(tiles.hidden, true);
+  assert.equal(heading.textContent, '검색 결과 · 프롬프트 2개');
+  assert.match(grid.innerHTML, /data-open="engineering-change-review"/);
+  assert.equal((grid.innerHTML.match(/<mark>단위<\/mark>/g) || []).length, 2);
+  ui.dispatch('input', { id: 'search', value: '', dataset: {} });
+  assert.equal(tiles.hidden, false);
+  assert.equal(heading.textContent, ui.app.t('featured'));
+  assert.equal((grid.innerHTML.match(/<article /g) || []).length, 6);
+  assert.doesNotMatch(grid.innerHTML, /<mark>/);
+});
+
+test('search escapes the query and surrounding text in a deep body excerpt without changing the prompt', () => {
+  const query = '<b title="A&B">', body = 'intro '.repeat(30) + '<aside>' + query + 'text</b></aside>';
+  const ui = application(storage(state({ prompts: [prompt({ description: 'Short summary', body })] })));
+  ui.dispatch('input', { id: 'search', value: query, dataset: {} });
+  ui.app.renderPage();
+  const markup = ui.node('prompt-grid').innerHTML;
+  assert.ok(markup.includes('&lt;aside&gt;<mark>&lt;b title=&quot;A&amp;B&quot;&gt;</mark>text&lt;/b&gt;&lt;/aside&gt;'));
+  assert.doesNotMatch(markup, /<aside>|<b title=|Short summary/);
+  assert.ok(ui.node('page').innerHTML.includes('value="&lt;b title=&quot;A&amp;B&quot;&gt;"'));
+  assert.equal(ui.app.itemById('p-one').body, body);
+});
+
+function control(dataset) {
+  return { dataset, classList: { contains: () => false }, hasAttribute: () => false };
+}
+
+test('view and size controls inherit legacy defaults and persist new choices separately', () => {
+  const saved = storage(state()), original = saved.getItem('myprompt.v2');
+  saved.setItem('fontSizePreference', 'large');
+  saved.setItem('promptDensity', 'compact');
+  const ui = application(saved);
+  ui.app.setRoute('home');
+  ui.app.renderShell();
+  assert.equal(ui.node('html').getAttribute('data-text-size'), 'large');
+  assert.match(ui.node('page').innerHTML, /data-view="list"[^>]*aria-pressed="true"/);
+  const views = ['grid', 'list'].map(view => Object.assign(ui.node(view), control({ view })));
+  ui.sandbox.document.querySelectorAll = selector => selector === '[data-view]' ? views : [];
+  ui.click(views[0]);
+  assert.deepEqual(views.map(button => button.getAttribute('aria-pressed')), ['true', 'false']);
+  ui.dispatch('change', { id: 'text-size', value: 'xlarge', matches: () => false });
+  assert.equal(ui.node('html').getAttribute('data-text-size'), 'xlarge');
+  const reload = application(saved);
+  reload.app.setRoute('library');
+  reload.app.renderShell();
+  assert.match(reload.node('app').innerHTML, /<option value="xlarge" selected>/);
+  assert.match(reload.node('page').innerHTML, /data-view="grid"[^>]*aria-pressed="true"/);
+  assert.doesNotMatch(reload.node('page').innerHTML, /class="prompt-grid [^"]*list-view/);
+  assert.equal(saved.getItem('fontSizePreference'), 'large');
+  assert.equal(saved.getItem('promptDensity'), 'compact');
+  assert.equal(saved.getItem('myprompt.v2'), original);
+});
+
+test('detail respects saved order for real fields and only marks unresolved original placeholders', () => {
+  const item = prompt({
+    body: '{{client}} / {{detail}} / {{client}}',
+    variables: ['obsolete', 'client'], variableOrder: ['obsolete', 'detail']
+  });
+  const ui = application(storage(state({ prompts: [item] })));
+  assert.ok(ui.app.card(item).includes(ui.app.t('fieldCount', { count: 2 })));
+  ui.click(control({ open: item.id }));
+  const inputs = [...ui.node('prompt-dialog').innerHTML.matchAll(/data-variable="([^"]+)"/g)];
+  assert.deepEqual(inputs.map(match => match[1]), ['detail', 'client']);
+  const preview = ui.node('detail-preview'), missing = ui.node('unresolved');
+  assert.equal((preview.innerHTML.match(/<mark>/g) || []).length, 3);
+  assert.equal(missing.textContent, ui.app.t('unresolvedHint', { count: 2 }));
+  ui.dispatch('input', { dataset: { variable: 'client' }, value: '{{literal}}' });
+  assert.equal(preview.innerHTML, '{{literal}} / <mark>{{detail}}</mark> / {{literal}}');
+  assert.equal(missing.textContent, ui.app.t('unresolvedHint', { count: 1 }));
+  ui.dispatch('input', { dataset: { variable: 'detail' }, value: '<memo>' });
+  assert.equal(preview.innerHTML, '{{literal}} / &lt;memo&gt; / {{literal}}');
+  assert.equal(missing.textContent, '');
+  ui.sandbox.isSecureContext = true;
+  ui.sandbox.navigator.clipboard = { writeText(text) { ui.copied = text; } };
+  ui.click(control({ action: 'copy-detail' }));
+  assert.equal(ui.copied, '{{literal}} / <memo> / {{literal}}');
+});
+
+test('plain prompts with stale metadata stay free of fields, counters and highlight markup', () => {
+  const item = prompt({ variables: ['obsolete'], variableOrder: ['obsolete'] });
+  const ui = application(storage(state({ prompts: [item] })));
+  assert.doesNotMatch(ui.app.card(item), /field-count/);
+  ui.click(control({ open: item.id }));
+  assert.doesNotMatch(ui.node('prompt-dialog').innerHTML, /data-variable=/);
+  assert.equal(ui.node('detail-preview').innerHTML, item.body);
+  assert.equal(ui.node('unresolved').textContent, '');
+});
+
+function bodyEditor(options = {}) {
+  const ui = application(storage(state(options)));
+  ui.app.openEditor();
+  const input = ui.node('edit-body');
+  input.dataset = {};
+  input.setRangeText = (text, start, end, mode) => {
+    assert.equal(mode, 'end');
+    input.value = input.value.slice(0, start) + text + input.value.slice(end);
+    input.selectionStart = input.selectionEnd = start + text.length;
+  };
+  const type = (value, caret = value.length) => {
+    input.value = value;
+    input.selectionStart = input.selectionEnd = caret;
+    ui.dispatch('input', input);
+  };
+  return { ui, input, type, group: ui.node('variable-suggestions') };
+}
+
+test('editor uses only the current body and visible built-in variable names, with explicit selection', () => {
+  const { ui, input, type, group } = bodyEditor({
+    language: 'ko', prompts: [prompt({ body: '{{개인자료}}' })]
+  });
+  type('주제는 {{주}}입니다.', '주제는 {{주'.length);
+  assert.equal(group.hidden, false);
+  assert.match(group.innerHTML, /data-insert-variable="주제"/);
+  assert.equal(input.value, '주제는 {{주}}입니다.');
+  ui.click(control({ insertVariable: '주제' }));
+  assert.equal(input.value, '주제는 {{주제}}입니다.');
+  assert.equal(input.selectionStart, '주제는 {{주제}}'.length);
+  assert.equal(group.hidden, true);
+  type('{{개인자료');
+  assert.equal(group.hidden, true);
+  type('{{별도 항목}}과 {{별');
+  assert.match(group.innerHTML, /data-insert-variable="별도 항목"/);
+  ui.click(control({ insertVariable: '별도 항목' }));
+  assert.equal(input.value, '{{별도 항목}}과 {{별도 항목}}');
+});
+
+test('unknown, hidden, closed, oversized and stale variable choices leave the editor unchanged', () => {
+  const { ui, input, type, group } = bodyEditor({ hiddenBuiltIns: ['source-led-article'] });
+  for (const value of ['{{audience and purpose', '{{not-a-variable', '{{single}}', '{', 'x'.repeat(99998) + '{{']) {
+    type(value);
+    assert.equal(group.hidden, true);
+    ui.click(control({ insertVariable: 'audience and purpose' }));
+    assert.equal(input.value, value);
+  }
+  type('{{<strong>}} - {{<');
+  assert.match(group.innerHTML, /&lt;strong&gt;/);
+  assert.doesNotMatch(group.innerHTML, /<strong>/);
+  input.selectionStart = input.selectionEnd = 0;
+  ui.click(control({ insertVariable: '<strong>' }));
+  assert.equal(input.value, '{{<strong>}} - {{<');
+});
+
+test('editor keeps suggestions local to each of the seven template languages', () => {
+  const { ui, input, type, group } = bodyEditor();
+  for (const code of Object.keys(ui.sandbox.MYPROMPT_I18N)) {
+    ui.app.setLanguage(code);
+    const item = ui.sandbox.MYPROMPT_PROMPTS[0].translations[code];
+    const name = ui.sandbox.MYPROMPT_CORE.extractVariables(item.body)[0];
+    type('{{' + name[0]);
+    assert.ok(group.innerHTML.includes('data-insert-variable="' + name + '"'), code);
+    ui.click(control({ insertVariable: name }));
+    assert.equal(input.value, '{{' + name + '}}');
+  }
+});
+
+test('personal overrides do not bring the old template fields back into suggestions', () => {
+  const { type, group } = bodyEditor({
+    prompts: [prompt({ id: 'source-led-article', body: '{{custom name}}' })]
+  });
+  type('{{audience and purpose');
+  assert.equal(group.hidden, true);
+  type('{{custom name');
+  assert.equal(group.hidden, true);
+});
+
+test('detail gives copy feedback inside the dialog and clears it after an edit', async () => {
+  const ui = application();
+  ui.sandbox.isSecureContext = true;
+  ui.sandbox.navigator.clipboard = { writeText: async () => {} };
+  ui.click(control({ open: 'source-led-article' }));
+  ui.click(control({ action: 'copy-detail' }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.node('copy-feedback').textContent, ui.app.t('copied'));
+  ui.dispatch('input', { dataset: { variable: 'topic' }, value: 'new topic' });
+  assert.equal(ui.node('copy-feedback').textContent, '');
+  ui.sandbox.navigator.clipboard.writeText = async () => { throw Error('denied'); };
+  ui.click(control({ action: 'copy-detail' }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.node('copy-feedback').textContent, ui.app.t('copyFailed'));
 });
